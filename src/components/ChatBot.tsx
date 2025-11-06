@@ -1,26 +1,37 @@
 import { useState, useEffect, useRef } from 'react';
-import { X, Send, MessageCircle } from 'lucide-react';
+import { X, Send, MessageCircle, History, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Card } from '@/components/ui/card';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 
 interface Message {
   sender: 'user' | 'bot';
   content: string;
+  created_at?: string;
+}
+
+interface Conversation {
+  id: string;
+  laptop_model: string;
+  initial_issue: string;
+  created_at: string;
 }
 
 export const ChatBot = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [chatStarted, setChatStarted] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [model, setModel] = useState('');
   const [issue, setIssue] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [userInput, setUserInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
 
@@ -31,6 +42,68 @@ export const ChatBot = () => {
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  const fetchConversations = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('conversations')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setConversations(data || []);
+    } catch (error) {
+      console.error('Error fetching conversations:', error);
+    }
+  };
+
+  useEffect(() => {
+    if (showHistory) {
+      fetchConversations();
+    }
+  }, [showHistory]);
+
+  const handleNewChat = () => {
+    setChatStarted(false);
+    setShowHistory(false);
+    setModel('');
+    setIssue('');
+    setMessages([]);
+    setConversationId(null);
+    setUserInput('');
+  };
+
+  const handleViewConversation = async (conversation: Conversation) => {
+    try {
+      const { data, error } = await supabase
+        .from('messages')
+        .select('*')
+        .eq('conversation_id', conversation.id)
+        .order('created_at', { ascending: true });
+
+      if (error) throw error;
+
+      const formattedMessages: Message[] = (data || []).map(msg => ({
+        sender: msg.sender as 'user' | 'bot',
+        content: msg.content,
+        created_at: msg.created_at
+      }));
+
+      setConversationId(conversation.id);
+      setModel(conversation.laptop_model);
+      setIssue(conversation.initial_issue);
+      setMessages(formattedMessages);
+      setChatStarted(true);
+      setShowHistory(false);
+    } catch (error) {
+      console.error('Error loading conversation:', error);
+      toast({
+        title: 'Error',
+        description: 'Failed to load conversation',
+        variant: 'destructive',
+      });
+    }
+  };
 
   const saveMessageToDb = async (sender: 'user' | 'bot', content: string) => {
     if (!conversationId) return;
@@ -178,19 +251,75 @@ Respond naturally, in numbered list format, keeping it laptop-related.`;
               <MessageCircle className="h-5 w-5" />
               <h3 className="font-semibold">Laptop Support AI</h3>
             </div>
-            <Button
-              onClick={() => setIsOpen(false)}
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-primary-foreground hover:bg-primary-foreground/20"
-            >
-              <X className="h-4 w-4" />
-            </Button>
+            <div className="flex items-center gap-2">
+              {chatStarted && (
+                <Button
+                  onClick={handleNewChat}
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 text-primary-foreground hover:bg-primary-foreground/20"
+                  title="New Chat"
+                >
+                  <Plus className="h-4 w-4" />
+                </Button>
+              )}
+              <Button
+                onClick={() => setShowHistory(!showHistory)}
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-primary-foreground hover:bg-primary-foreground/20"
+                title="Session History"
+              >
+                <History className="h-4 w-4" />
+              </Button>
+              <Button
+                onClick={() => setIsOpen(false)}
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-primary-foreground hover:bg-primary-foreground/20"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
 
           {/* Body */}
           <div className="flex-1 flex flex-col p-4 overflow-hidden">
-            {!chatStarted ? (
+            {showHistory ? (
+              <div className="flex flex-col h-full">
+                <div className="mb-4">
+                  <h4 className="font-semibold text-lg mb-2">Session History</h4>
+                  <p className="text-sm text-muted-foreground">
+                    Click on a conversation to view details
+                  </p>
+                </div>
+                <ScrollArea className="flex-1">
+                  <div className="space-y-2">
+                    {conversations.length === 0 ? (
+                      <p className="text-sm text-muted-foreground text-center py-8">
+                        No conversations yet
+                      </p>
+                    ) : (
+                      conversations.map((conv) => (
+                        <Card
+                          key={conv.id}
+                          className="p-3 cursor-pointer hover:bg-accent transition-colors"
+                          onClick={() => handleViewConversation(conv)}
+                        >
+                          <p className="font-medium text-sm">{conv.laptop_model}</p>
+                          <p className="text-xs text-muted-foreground line-clamp-1">
+                            {conv.initial_issue}
+                          </p>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            {new Date(conv.created_at).toLocaleString()}
+                          </p>
+                        </Card>
+                      ))
+                    )}
+                  </div>
+                </ScrollArea>
+              </div>
+            ) : !chatStarted ? (
               <div className="flex flex-col gap-4">
                 <div className="text-center mb-2">
                   <h4 className="font-semibold text-lg mb-2">Welcome! How can we help?</h4>
