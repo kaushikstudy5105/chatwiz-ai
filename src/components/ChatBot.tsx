@@ -83,10 +83,10 @@ export const ChatBot = () => {
 
       if (error) throw error;
 
-      const formattedMessages: Message[] = (data || []).map(msg => ({
+      const formattedMessages: Message[] = (data || []).map((msg) => ({
         sender: msg.sender as 'user' | 'bot',
         content: msg.content,
-        created_at: msg.created_at
+        created_at: msg.created_at,
       }));
 
       setConversationId(conversation.id);
@@ -107,7 +107,6 @@ export const ChatBot = () => {
 
   const saveMessageToDb = async (sender: 'user' | 'bot', content: string) => {
     if (!conversationId) return;
-    
     try {
       await supabase.from('messages').insert({
         conversation_id: conversationId,
@@ -118,6 +117,31 @@ export const ChatBot = () => {
       console.error('Error saving message:', error);
     }
   };
+
+  // 🧠 Topic Filter: Detect if message is laptop-related
+  const isLaptopRelated = (text: string) => {
+    const laptopKeywords = [
+      'laptop', 'notebook', 'battery', 'screen', 'keyboard', 'touchpad',
+      'charger', 'boot', 'bios', 'windows', 'macbook', 'hp', 'dell',
+      'lenovo', 'asus', 'acer', 'msi', 'overheating', 'power button',
+      'charging', 'display', 'fan', 'hardware', 'ram', 'ssd', 'motherboard',
+      'wifi', 'bluetooth', 'usb', 'trackpad'
+    ];
+    return laptopKeywords.some((keyword) => text.toLowerCase().includes(keyword));
+  };
+
+  // 😏 Sarcastic redirects for off-topic questions
+  const sarcasticResponses = [
+    "Oh sure, let’s forget about your laptop and talk about *that* instead 🙄.",
+    "That’s cute. But unless your *laptop* is asking, I’m staying out of it.",
+    "Fascinating topic… but I only fix things made of metal and wires.",
+    "Wow, deep question — for a *therapist*. I’m just a humble laptop bot.",
+    "Let’s stay on topic before your laptop gives me the silent treatment again 😏.",
+    "Unless your laptop just texted you that question, I can’t really help there."
+  ];
+
+  // 🧩 Check if user input is just a number
+  const isPointNumber = (text: string) => /^[0-9]+$/.test(text.trim());
 
   const sendMessageToAI = async (prompt: string) => {
     setLoading(true);
@@ -163,7 +187,6 @@ export const ChatBot = () => {
     }
 
     try {
-      // Create conversation in database
       const { data: conversation, error } = await supabase
         .from('conversations')
         .insert({
@@ -176,17 +199,19 @@ export const ChatBot = () => {
       if (error) throw error;
 
       setConversationId(conversation.id);
-
       const introMessage = {
         sender: 'user' as const,
         content: `Model: ${model}\nIssue: ${issue}`,
       };
       setMessages([introMessage]);
       setChatStarted(true);
-
       await saveMessageToDb('user', introMessage.content);
 
-      const prompt = `You are a friendly and knowledgeable chatbot designed to assist users with laptop issues only.
+      const prompt = `You are a friendly and knowledgeable chatbot that ONLY helps users with laptop-related problems only.
+If the user asks about anything unrelated to laptops, reply with a sarcastic, humorous reminder that you only discuss laptops.
+Do NOT answer or give related answers to off-topic questions like health, relationships, or general knowledge.
+If the user gives laptop details as unrelated info, steer them back to laptop issues with a witty remark.
+
 Laptop model: ${model}
 Reported issue: ${issue}
 Provide troubleshooting steps and possible causes in 3–5 numbered points.`;
@@ -209,6 +234,38 @@ Provide troubleshooting steps and possible causes in 3–5 numbered points.`;
     setMessages((prev) => [...prev, newMessage]);
     await saveMessageToDb('user', userInput);
 
+    // 🧠 If message is a point number, expand that step
+    if (isPointNumber(userInput)) {
+      const lastBotMsg = [...messages].reverse().find((m) => m.sender === 'bot');
+      if (lastBotMsg) {
+        const pointNumber = parseInt(userInput.trim(), 10);
+        const pointLine = lastBotMsg.content
+          .split('\n')
+          .find((line) => line.trim().startsWith(`${pointNumber}.`));
+
+        if (pointLine) {
+          const prompt = `The user selected point ${pointNumber} from your previous message:
+"${pointLine}"
+Please elaborate this point with clear, step-by-step instructions or details about how to perform it (still keeping it laptop-related).`;
+          setUserInput('');
+          await sendMessageToAI(prompt);
+          return;
+        }
+      }
+    }
+
+    // 🧩 Off-topic sarcasm
+    if (!isLaptopRelated(userInput)) {
+      const sarcasticReply =
+        sarcasticResponses[Math.floor(Math.random() * sarcasticResponses.length)];
+      const botReply = { sender: 'bot' as const, content: sarcasticReply };
+      setMessages((prev) => [...prev, botReply]);
+      await saveMessageToDb('bot', sarcasticReply);
+      setUserInput('');
+      return;
+    }
+
+    // 💬 Normal message handling
     const context = `Laptop model: ${model}
 Reported issue: ${issue}
 
@@ -216,7 +273,7 @@ Conversation so far:
 ${messages.map((m) => `${m.sender === 'user' ? 'User' : 'Bot'}: ${m.content}`).join('\n')}
 
 User says: ${userInput}
-Respond naturally, in numbered list format, keeping it laptop-related.`;
+Respond helpfully, keeping it laptop-related.`;
 
     setUserInput('');
     await sendMessageToAI(context);
@@ -231,7 +288,6 @@ Respond naturally, in numbered list format, keeping it laptop-related.`;
 
   return (
     <>
-      {/* Floating Chat Button */}
       {!isOpen && (
         <Button
           onClick={() => setIsOpen(true)}
@@ -242,10 +298,8 @@ Respond naturally, in numbered list format, keeping it laptop-related.`;
         </Button>
       )}
 
-      {/* Chat Window */}
       {isOpen && (
         <Card className="fixed bottom-6 right-6 w-[400px] h-[600px] flex flex-col shadow-2xl animate-scale-in z-50">
-          {/* Header */}
           <div className="flex items-center justify-between p-4 bg-primary text-primary-foreground rounded-t-lg">
             <div className="flex items-center gap-2">
               <MessageCircle className="h-5 w-5" />
@@ -283,46 +337,13 @@ Respond naturally, in numbered list format, keeping it laptop-related.`;
             </div>
           </div>
 
-          {/* Body */}
           <div className="flex-1 flex flex-col p-4 overflow-hidden">
-            {showHistory ? (
-              <div className="flex flex-col h-full">
-                <div className="mb-4">
-                  <h4 className="font-semibold text-lg mb-2">Session History</h4>
-                  <p className="text-sm text-muted-foreground">
-                    Click on a conversation to view details
-                  </p>
-                </div>
-                <ScrollArea className="flex-1">
-                  <div className="space-y-2">
-                    {conversations.length === 0 ? (
-                      <p className="text-sm text-muted-foreground text-center py-8">
-                        No conversations yet
-                      </p>
-                    ) : (
-                      conversations.map((conv) => (
-                        <Card
-                          key={conv.id}
-                          className="p-3 cursor-pointer hover:bg-accent transition-colors"
-                          onClick={() => handleViewConversation(conv)}
-                        >
-                          <p className="font-medium text-sm">{conv.laptop_model}</p>
-                          <p className="text-xs text-muted-foreground line-clamp-1">
-                            {conv.initial_issue}
-                          </p>
-                          <p className="text-xs text-muted-foreground mt-1">
-                            {new Date(conv.created_at).toLocaleString()}
-                          </p>
-                        </Card>
-                      ))
-                    )}
-                  </div>
-                </ScrollArea>
-              </div>
-            ) : !chatStarted ? (
+            {!chatStarted ? (
               <div className="flex flex-col gap-4">
                 <div className="text-center mb-2">
-                  <h4 className="font-semibold text-lg mb-2">Welcome! How can we help?</h4>
+                  <h4 className="font-semibold text-lg mb-2">
+                    Welcome! How can we help?
+                  </h4>
                   <p className="text-sm text-muted-foreground">
                     Tell us about your laptop issue and we'll assist you
                   </p>
@@ -345,12 +366,13 @@ Respond naturally, in numbered list format, keeping it laptop-related.`;
               </div>
             ) : (
               <>
-                {/* Messages */}
                 <div className="flex-1 overflow-y-auto mb-4 space-y-3">
                   {messages.map((msg, idx) => (
                     <div
                       key={idx}
-                      className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                      className={`flex ${
+                        msg.sender === 'user' ? 'justify-end' : 'justify-start'
+                      }`}
                     >
                       <div
                         className={`max-w-[80%] rounded-lg px-4 py-2 ${
@@ -359,7 +381,9 @@ Respond naturally, in numbered list format, keeping it laptop-related.`;
                             : 'bg-secondary text-secondary-foreground'
                         }`}
                       >
-                        <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                        <p className="text-sm whitespace-pre-wrap">
+                          {msg.content}
+                        </p>
                       </div>
                     </div>
                   ))}
@@ -373,7 +397,6 @@ Respond naturally, in numbered list format, keeping it laptop-related.`;
                   <div ref={messagesEndRef} />
                 </div>
 
-                {/* Input */}
                 <div className="flex gap-2">
                   <Input
                     type="text"
